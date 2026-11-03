@@ -351,9 +351,32 @@ function coerce(t, row) {
   return r;
 }
 
+// Synced and imported rows are untrusted: ids and dates end up in HTML attributes.
+const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const SAFE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitize(t, r) {
+  if (!r || !SAFE_ID.test(String(r.id))) return null;
+  for (const f of ['eventId', 'productId', 'sellerId']) if (f in r && r[f] !== '' && !SAFE_ID.test(String(r[f]))) return null;
+  for (const f of ['day', 'date', 'startDate', 'endDate']) if (f in r && !SAFE_DAY.test(String(r[f]))) r[f] = '';
+  if (t === 'expenses' && !EXPENSE_TYPES.includes(r.type)) r.type = 'other';
+  if (t === 'sales' && r.payment !== 'upi') r.payment = 'cash';
+  if (t === 'events') {
+    const os = {};
+    for (const [pid, q] of Object.entries(r.openingStock && typeof r.openingStock === 'object' ? r.openingStock : {})) {
+      if (SAFE_ID.test(pid)) os[pid] = num(q);
+    }
+    r.openingStock = os;
+  }
+  r.updatedAt = String(r.updatedAt || EPOCH);
+  return r;
+}
+
 /** Latest updatedAt wins. Returns true if the incoming record replaced the local one. */
 function mergeRecord(t, rec) {
-  if (!rec || !rec.id || !db[t]) return false;
+  rec = sanitize(t, rec);
+  if (!rec || !db[t]) return false;
   const local = db[t][rec.id];
   if (local && String(local.updatedAt) >= String(rec.updatedAt)) return false;
   db[t][rec.id] = rec;
@@ -483,7 +506,7 @@ function categoryChips(list, current, act) {
   </div>`;
 }
 const matches = (p, q, cat) => (!cat || p.category === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase()));
-const thumb = (p) => photos[p.id] ? `<span class="thumb"><img src="${photos[p.id]}" alt=""></span>` : `<span class="thumb" aria-hidden="true">${esc(initials(p.name))}</span>`;
+const thumb = (p) => photos[p.id] ? `<span class="thumb"><img src="${esc(photos[p.id])}" alt=""></span>` : `<span class="thumb" aria-hidden="true">${esc(initials(p.name))}</span>`;
 
 function viewSell() {
   const ev = activeEvent();
@@ -1292,11 +1315,14 @@ const CHANGES = {
     if (!ok) return;
     let n = 0;
     for (const t of Object.keys(TABLES)) {
-      for (const rec of Object.values(data.data[t] || {})) {
+      for (const raw of Object.values(data.data[t] || {})) {
+        const rec = coerce(t, raw);
         if (mergeRecord(t, rec)) { n++; if (rec.updatedAt !== EPOCH) { const k = t + ':' + rec.id; if (!queue.includes(k)) queue.push(k); } }
       }
     }
-    Object.assign(photos, data.photos || {});
+    for (const [pid, src] of Object.entries(data.photos || {})) {
+      if (SAFE_ID.test(pid) && SAFE_PHOTO.test(String(src))) photos[pid] = src;
+    }
     saveDb(); saveQueue(); store.set(LS.photos, photos);
     toast(`Imported ${n} records`, 'ok'); render(); scheduleFlush(300);
   },
