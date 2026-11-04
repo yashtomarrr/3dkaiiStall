@@ -92,6 +92,9 @@ const inrShort = (n) => {
 };
 const fmtTime = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); };
 const fmtDay = (day) => { if (!day) return ''; const d = new Date(day + 'T00:00:00'); return isNaN(d) ? day : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const fmtDayShort = (day) => { const d = parseDay(day); return d ? d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : day; };
+const parseDay = (day) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const addDays = (day, n) => { const d = parseDay(day); d.setDate(d.getDate() + n); return localDay(d); };
 const fmtAgo = (ms) => {
   if (!ms) return 'never';
   const s = Math.round((Date.now() - ms) / 1000);
@@ -439,9 +442,20 @@ function startSync() {
 
 /* ================= UI state ================= */
 const ui = {
-  view: 'sell', payment: 'cash', sellQty: 1, search: '', cat: '',
+  view: 'sell', payment: 'cash', sellQty: 1, search: '', cat: '', pickedDay: '',
   stockSearch: '', stockCat: '', openEvent: '', eventTab: 'report', eventsTab: 'list', rankSort: 'net',
 };
+
+// The day new sales are recorded on. Empty pickedDay follows the real date, so it rolls over at
+// midnight; a picked past date is kept in memory only and resets to today when the app reopens.
+const saleDay = () => ui.pickedDay || localDay();
+const isBackdated = () => saleDay() !== localDay();
+const dayLabel = (day) => day === localDay() ? 'Today' : day === addDays(localDay(), -1) ? 'Yesterday' : fmtDayShort(day);
+const dayButton = () => `<button class="day-btn ${isBackdated() ? 'past' : ''}" data-act="pickDay" aria-label="Sale date: ${esc(fmtDay(saleDay()))}. Change date.">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>${esc(dayLabel(saleDay()))}</button>`;
+const backdateBanner = () => isBackdated() ? `<div class="day-banner" role="status">
+  <span>Recording sales for <b>${esc(fmtDayShort(saleDay()))}</b></span>
+  <button class="btn btn-ink" data-act="backToToday">Back to today</button></div>` : '';
 
 const ICON = {
   undo: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -522,7 +536,7 @@ function viewSell() {
   }
   const rows = sellableProducts(ev);
   const shown = rows.filter((r) => matches(r.p, ui.search, ui.cat));
-  const mySales = liveSales().filter((s) => s.eventId === ev.id && s.day === localDay());
+  const mySales = liveSales().filter((s) => s.eventId === ev.id && s.day === saleDay());
   const todayTotal = sum(mySales, (s) => num(s.amount));
   const last = lastUndoable();
 
@@ -560,7 +574,9 @@ function viewSell() {
         <button data-act="qty" data-d="1" aria-label="One more per tap">+</button>
       </div>
     </div>
+    ${backdateBanner()}
     <div class="sell-tools">
+      ${dayButton()}
       <input id="sellSearch" class="input" type="search" placeholder="Find product" value="${esc(ui.search)}" autocomplete="off" aria-label="Find product">
     </div>
     ${categoryChips(rows.map((r) => r.p), ui.cat, 'sellCat')}
@@ -571,7 +587,7 @@ function viewSell() {
       <button class="undo" data-act="undo" ${last ? '' : 'disabled'}>
         ${ICON.undo}<span>Undo last sale<small>${last ? `${esc(last.productName)} ×${last.qty} · ${inr(last.amount)} · ${last.payment === 'upi' ? 'UPI' : 'Cash'}` : 'Nothing to undo'}</small></span>
       </button>
-      <div class="till"><b>${inrShort(todayTotal)}</b><span>${sum(mySales, (s) => num(s.qty))} sold today</span></div>
+      <div class="till"><b>${inrShort(todayTotal)}</b><span>${sum(mySales, (s) => num(s.qty))} sold ${isBackdated() ? 'on ' + esc(fmtDayShort(saleDay())) : 'today'}</span></div>
     </div>`;
 }
 
@@ -632,7 +648,8 @@ function viewStock() {
 
 function viewToday() {
   const ev = activeEvent();
-  const day = localDay();
+  const day = saleDay();
+  const past = isBackdated();
   const sales = liveSales().filter((s) => s.day === day && (!ev || s.eventId === ev.id)).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const s = summarize(sales);
   const closed = all('days').filter((d) => !ev || d.eventId === ev.id).sort((a, b) => String(b.day).localeCompare(String(a.day)));
@@ -640,10 +657,12 @@ function viewToday() {
   const thisClosed = db.days[(ev ? ev.id : 'all') + '_' + day];
 
   return `
-    <div class="view-head"><div><h1 class="h1">Today</h1><div class="muted">${fmtDay(day)}${ev ? ' at ' + esc(ev.name) : ' · all events'}</div></div>
-      <button class="btn btn-ink" data-act="closeDay" ${sales.length ? '' : 'disabled'}>${thisClosed && !thisClosed.deleted ? 'Close day again' : 'Close day'}</button></div>
+    ${backdateBanner()}
+    <div class="view-head"><div><h1 class="h1">${past ? esc(fmtDayShort(day)) : 'Today'}</h1><div class="muted">${fmtDay(day)}${ev ? ' at ' + esc(ev.name) : ' · all events'}</div></div>
+      <div class="row">${dayButton()}
+      <button class="btn btn-ink" data-act="closeDay" ${sales.length ? '' : 'disabled'}>${thisClosed && !thisClosed.deleted ? 'Close day again' : 'Close day'}</button></div></div>
     <div class="stats">
-      <div class="stat hero"><b>${inr(s.revenue)}</b><span>Revenue today · ${s.count} sales</span></div>
+      <div class="stat hero"><b>${inr(s.revenue)}</b><span>Revenue ${past ? 'on ' + esc(fmtDayShort(day)) : 'today'} · ${s.count} ${s.count === 1 ? 'sale' : 'sales'}</span></div>
       <div class="stat"><b>${s.items}</b><span>Items sold</span></div>
       <div class="stat"><b>${s.count ? inr(s.revenue / s.count) : '—'}</b><span>Average sale</span></div>
       <div class="stat cash"><b>${inr(s.cash)}</b><span>Cash</span></div>
@@ -662,7 +681,7 @@ function viewToday() {
       ${sales.length ? `<div class="list">${sales.map((x) => `
         <div class="li">
           <span class="grow"><span class="title" style="display:block">${esc(x.productName)} ×${x.qty}</span>
-            <span class="sub">${fmtTime(x.createdAt)} · ${esc(x.seller || '')}${num(x.unitPrice) !== num(x.listPrice) && x.listPrice ? ' · custom price' : ''}</span></span>
+            <span class="sub">${enteredLater(x) ? 'added ' + esc(fmtDayShort(localDay(new Date(x.createdAt)))) : fmtTime(x.createdAt)} · ${esc(x.seller || '')}${num(x.unitPrice) !== num(x.listPrice) && x.listPrice ? ' · custom price' : ''}</span></span>
           <span class="tag ${x.payment === 'upi' ? 'upi' : 'cash'}">${x.payment === 'upi' ? 'UPI' : 'Cash'}</span>
           <span class="amt">${inr(x.amount)}</span>
           <button class="icon-btn danger" data-act="deleteSale" data-id="${x.id}" aria-label="Delete sale of ${esc(x.productName)}">${ICON.trash}</button>
@@ -675,6 +694,9 @@ function viewToday() {
         <span class="amt">${inr(sm.revenue)}</span></div>`;
     }).join('')}</div></div>` : ''}`;
 }
+
+/** True for a sale recorded on a past date (entered after the day it belongs to). */
+const enteredLater = (s) => { const d = new Date(s.createdAt); return !isNaN(d) && localDay(d) !== s.day; };
 
 function barRow(label, value, max, valHtml, cls = 'pos', min = 0) {
   const range = Math.max(1, max - Math.min(0, min));
@@ -846,6 +868,7 @@ function viewExpenses(ev) {
         <label class="field"><span>Amount (₹)</span><input class="input" name="amount" type="number" inputmode="decimal" min="0" step="any" required></label>
         <label class="field"><span>Note</span><input class="input" name="note" type="text" placeholder="Optional"></label>
       </div>
+      <label class="field"><span>Date</span><input class="input" name="date" type="date" value="${saleDay()}" max="${localDay()}" required></label>
       <button class="btn btn-ink btn-block">Add expense</button>
     </form>
     <div class="list">
@@ -953,7 +976,7 @@ function productSheet(p) {
     <div class="grid2">
       <label class="field"><span>Selling price (₹)</span><input class="input" name="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.price)}" required></label>
       <label class="field"><span>Cost price (₹, optional)</span><input class="input" name="cost" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.cost || '')}"></label>
-      <label class="field"><span>Stock left now</span><input class="input" name="left" type="number" inputmode="numeric" step="1" value="${left}" required></label>
+      <label class="field"><span>Stock left now</span><input class="input" name="left" type="number" inputmode="numeric" min="0" step="1" value="${left}" required></label>
       <label class="field"><span>Category</span><input class="input" name="category" list="catList" value="${esc(p.category || '')}" placeholder="e.g. Keychains"></label>
     </div>
     <datalist id="catList">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
@@ -1014,6 +1037,35 @@ function sellSheet(pid) {
   </form>`);
 }
 
+function dayPickerSheet() {
+  const today = localDay();
+  const ev = activeEvent();
+  const quick = [today, addDays(today, -1)];
+  // Offer every day of the active event up to today (capped at a week) as one-tap choices.
+  if (ev && parseDay(ev.startDate)) {
+    const end = ev.endDate && ev.endDate < today ? ev.endDate : today;
+    for (let d = ev.startDate, n = 0; d <= end && n < 7; d = addDays(d, 1), n++) if (!quick.includes(d)) quick.push(d);
+  }
+  quick.sort().reverse();
+  const outside = ev && parseDay(ev.startDate) && (saleDay() < ev.startDate || (ev.endDate && saleDay() > ev.endDate));
+  openSheet(`<form data-form="pickDay">
+    <h2 class="h2">Which day are you selling for?</h2>
+    <p class="muted" style="margin-top:-8px">Pick a past date to enter sales you missed. It goes back to today when the app is reopened.</p>
+    <div class="chips" role="group" aria-label="Quick dates" style="flex-wrap:wrap">
+      ${quick.map((d) => `<button type="button" data-act="quickDay" data-v="${d}" aria-pressed="${d === saleDay()}">${esc(dayLabel(d))}</button>`).join('')}
+    </div>
+    <label class="field" style="margin-top:10px"><span>Or any date</span><input class="input" name="day" type="date" value="${saleDay()}" max="${today}" required></label>
+    ${outside ? `<p class="danger-t small">This date is outside ${esc(ev.name)} (${esc(fmtDay(ev.startDate))} – ${esc(fmtDay(ev.endDate))}).</p>` : ''}
+    <div class="sheet-actions"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn btn-primary">Use this date</button></div>
+  </form>`);
+}
+
+function setSaleDay(day) {
+  if (!SAFE_DAY.test(day) || day > localDay()) { toast('Pick today or an earlier date.', 'err'); return false; }
+  ui.pickedDay = day === localDay() ? '' : day;
+  return true;
+}
+
 function sellerSheet() {
   openSheet(`<h2 class="h2">Who is selling on this phone?</h2>
     <div class="seller-pick">${sellers().map((s) => `<button class="btn" data-act="setSeller" data-id="${s.id}" aria-pressed="${s.id === session.sellerId}">${esc(s.name)}</button>`).join('')}</div>`);
@@ -1035,7 +1087,7 @@ function sell(pid, qty, opts = {}) {
   const s = save('sales', {
     id: uuid(), eventId: ev.id, productId: p.id, productName: p.name, category: p.category || '',
     qty, unitPrice: unit, listPrice: num(p.price), amount, cost: num(p.cost), payment,
-    seller: seller.name, sellerId: seller.id, deviceId: meta.deviceId, day: localDay(), createdAt: nowISO(), deleted: false,
+    seller: seller.name, sellerId: seller.id, deviceId: meta.deviceId, day: saleDay(), createdAt: nowISO(), deleted: false,
   });
   meta.undo.push(s.id);
   meta.undo = meta.undo.slice(-30);
@@ -1043,7 +1095,7 @@ function sell(pid, qty, opts = {}) {
   ui.payment = 'cash'; // every sale starts on Cash so a forgotten UPI toggle never sticks
   saveMeta();
   buzz(35);
-  toast(`Sold ${qty} × ${p.name} · ${inr(amount)} ${payment === 'upi' ? 'UPI' : 'Cash'}`, payment === 'upi' ? 'upi' : 'ok');
+  toast(`Sold ${qty} × ${p.name} · ${inr(amount)} ${payment === 'upi' ? 'UPI' : 'Cash'}${isBackdated() ? ' · ' + fmtDayShort(saleDay()) : ''}`, payment === 'upi' ? 'upi' : 'ok');
   render();
   const card = $(`[data-sell="${CSS.escape(pid)}"]`);
   if (card) { card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
@@ -1142,10 +1194,10 @@ const ACTIONS = {
   },
   closeDay: async () => {
     const ev = activeEvent();
-    const day = localDay();
+    const day = saleDay();
     const sales = liveSales().filter((s) => s.day === day && (!ev || s.eventId === ev.id));
     const s = summarize(sales);
-    const ok = await confirmSheet('Close the day?', `Saves today’s summary: ${inr(s.revenue)} from ${s.items} items (Cash ${inr(s.cash)}, UPI ${inr(s.upi)}). You can keep selling after.`, 'Close day');
+    const ok = await confirmSheet(isBackdated() ? `Close ${fmtDayShort(day)}?` : 'Close the day?', `Saves the summary for ${esc(fmtDay(day))}: ${inr(s.revenue)} from ${s.items} items (Cash ${inr(s.cash)}, UPI ${inr(s.upi)}). You can keep selling after.`, 'Close day');
     if (!ok) return;
     const id = (ev ? ev.id : 'all') + '_' + day;
     save('days', {
@@ -1181,9 +1233,9 @@ const ACTIONS = {
   },
   exportJson: () => download(`3dkaii-backup-${localDay()}.json`, JSON.stringify({ app: '3dkaii-stall', version: 1, exportedAt: nowISO(), data: db, photos }), 'application/json'),
   exportSales: () => {
-    const rows = [['Date', 'Time', 'Event', 'Product', 'Category', 'Qty', 'Unit price', 'Amount', 'Cost each', 'Payment', 'Seller', 'Deleted', 'Sale ID']];
+    const rows = [['Sale date', 'Entered at', 'Event', 'Product', 'Category', 'Qty', 'Unit price', 'Amount', 'Cost each', 'Payment', 'Seller', 'Deleted', 'Sale ID']];
     Object.values(db.sales).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).forEach((s) => rows.push([
-      s.day, fmtTime(s.createdAt), db.events[s.eventId] ? db.events[s.eventId].name : '', s.productName, s.category, s.qty, s.unitPrice, s.amount, s.cost, s.payment === 'upi' ? 'UPI' : 'Cash', s.seller, s.deleted ? 'yes' : '', s.id]));
+      s.day, new Date(s.createdAt).toLocaleString('en-IN'), db.events[s.eventId] ? db.events[s.eventId].name : '', s.productName, s.category, s.qty, s.unitPrice, s.amount, s.cost, s.payment === 'upi' ? 'UPI' : 'Cash', s.seller, s.deleted ? 'yes' : '', s.id]));
     download(`3dkaii-sales-${localDay()}.csv`, toCsv(rows), 'text/csv');
   },
   exportReport: (el) => {
@@ -1215,9 +1267,17 @@ const ACTIONS = {
     toast('This phone was reset. Pulling from the Sheet…'); render(); syncNow(false);
   },
   logout: () => { session.loggedIn = false; saveSession(); showGate(); },
+  pickDay: dayPickerSheet,
+  quickDay: (el) => { if (setSaleDay(el.dataset.v)) { closeSheet(); toast(isBackdated() ? 'Now recording sales for ' + fmtDayShort(saleDay()) : 'Back to today'); } },
+  backToToday: () => { ui.pickedDay = ''; toast('Back to today'); render(); },
 };
 
 const FORMS = {
+  pickDay: (f) => {
+    if (!setSaleDay(f.elements.day.value)) return;
+    closeSheet();
+    toast(isBackdated() ? 'Now recording sales for ' + fmtDayShort(saleDay()) : 'Back to today');
+  },
   product: (f) => {
     const id = f.dataset.id;
     const old = id ? db.products[id] : null;
@@ -1260,7 +1320,8 @@ const FORMS = {
   expense: (f) => {
     const v = Object.fromEntries(new FormData(f));
     if (!(num(v.amount) > 0)) { toast('Enter an amount.', 'err'); return; }
-    save('expenses', { id: uuid(), eventId: f.dataset.id, type: v.type, amount: num(v.amount), note: v.note.trim(), date: localDay(), createdAt: nowISO(), seller: currentSeller() ? currentSeller().name : '' });
+    if (!SAFE_DAY.test(v.date) || v.date > localDay()) { toast('Pick a date that is today or earlier.', 'err'); return; }
+    save('expenses', { id: uuid(), eventId: f.dataset.id, type: v.type, amount: num(v.amount), note: v.note.trim(), date: v.date, createdAt: nowISO(), seller: currentSeller() ? currentSeller().name : '' });
     toast('Expense added', 'ok'); render();
   },
   sellCustom: (f) => {
@@ -1280,8 +1341,9 @@ const FORMS = {
   },
   password: async (f) => {
     const v = Object.fromEntries(new FormData(f));
-    if (await sha256Hex(v.cur) !== (meta.passwordHash || CONFIG.PASSWORD_HASH)) { toast('Current password is wrong.', 'err'); return; }
+    if (await sha256Hex(v.cur) !== passwordHash()) { toast('Current password is wrong.', 'err'); return; }
     meta.passwordHash = await sha256Hex(v.next); saveMeta(); f.reset();
+    session.hash = passwordHash(); saveSession();
     toast('Password changed on this phone', 'ok');
   },
 };
@@ -1434,8 +1496,8 @@ $('#gate').addEventListener('submit', async (e) => {
   e.preventDefault();
   const pw = $('#gatePw').value;
   const h = await sha256Hex(pw);
-  if (h === (meta.passwordHash || CONFIG.PASSWORD_HASH)) {
-    session.loggedIn = true; saveSession(); boot();
+  if (h === passwordHash()) {
+    session.loggedIn = true; session.hash = h; saveSession(); boot();
   } else {
     $('#gateMsg').textContent = 'Wrong password. Ask the stall owner for it.';
     buzz([60, 40, 60]);
@@ -1449,8 +1511,12 @@ $('#gate').addEventListener('click', (e) => {
 });
 
 let syncStarted = false;
+const passwordHash = () => meta.passwordHash || CONFIG.PASSWORD_HASH;
+
 function boot() {
   applyTheme();
+  // A changed password logs out every phone that unlocked with the old one.
+  if (session.loggedIn && session.hash !== passwordHash()) { session.loggedIn = false; saveSession(); }
   if (!session.loggedIn || !currentSeller()) { showGate(); if (session.loggedIn && !syncStarted) { syncStarted = true; startSync(); } return; }
   $('#gate').hidden = true;
   $('#app').hidden = false;

@@ -302,6 +302,19 @@ button.li { width: 100%; text-align: left; background: transparent; border-left:
 .stepper.multi output { color: var(--signal-ink); background: var(--signal); border-radius: 6px; margin: 0 4px; padding: 2px 4px; }
 
 .sell-tools { display: flex; gap: 8px; margin-bottom: 8px; }
+.day-btn {
+  flex: none; min-height: 46px; padding: 0 12px; border-radius: var(--r-md);
+  border: 2px solid var(--line); background: var(--surface); font-weight: 750; font-size: 15px;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.day-btn svg { width: 18px; height: 18px; }
+.day-btn.past { background: var(--signal); border-color: var(--signal-ink); color: var(--signal-ink); }
+.day-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 10px; padding: 10px 12px; border-radius: var(--r-md);
+  background: var(--signal); color: var(--signal-ink); border: 2px solid var(--signal-ink); font-size: 16px;
+}
+.day-banner .btn { min-height: 44px; padding: 0 14px; }
 .sell-tools .input { min-height: 46px; font-size: 16px; }
 
 .sell-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; }

@@ -135,8 +135,17 @@ background. To force an update right away, change `VERSION` in `sw.js`.
    tap, or press and hold a card to set the quantity, a discount or a custom
    price. Payment goes back to Cash after every sale. **Undo last sale** takes
    back the most recent sale made on this phone.
-5. **Today**: today's totals, cash and UPI, sales per seller, and the full sale
-   list. You can delete a sale here. **Close day** saves a summary of the day.
+   - **Selling for a past day:** tap the date button next to the search box
+     (it says **Today**) and pick Yesterday, one of the event's days, or any
+     earlier date. Future dates are not allowed. A yellow banner shows while
+     you are on a past date. Tap **Back to today** when you're done. The date
+     also goes back to today whenever the app is reopened, so it can't be left
+     on the wrong day by accident. Sales entered this way show "added (date)"
+     in the sale list.
+5. **Today**: totals for the chosen day, cash and UPI, sales per seller, and
+   the full sale list. You can delete a sale here. **Close day** saves a
+   summary of that day. Use the date button to look at, or close, an earlier
+   day.
 6. **Events → Report**: profit for one event, with CSV export and a printable
    summary. **Events → Compare** ranks every event.
 
